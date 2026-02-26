@@ -23,10 +23,17 @@ export class EconomySystem {
             }
 
             // Maintenance cost: scales with GPU cost and current load
-            const loadRatio = jobs.reduce((s, j) => s + j.compute_usage, 0) / gpu.compute_power;
-            const maintenanceCost = (gpu.purchase_cost * 0.001) * Math.max(0.1, loadRatio);
+            const baseCompute = gpu.compute_power;
+            const currentCompute = baseCompute * (gpu.overclock_multiplier || 1.0);
+            const loadRatio = jobs.reduce((s, j) => s + j.compute_usage, 0) / currentCompute;
+            const ocPenalty = Math.pow(gpu.overclock_multiplier || 1.0, 2.0);
+            const maintenanceCost = (gpu.purchase_cost * 0.001) * Math.max(0.1, loadRatio) * ocPenalty;
             totalMaintenance += maintenanceCost;
         }
+
+        // Facility AC Cost: each 1% of AC costs $0.5 / tick scaling with tier
+        const acCost = (state.player.facility_ac_power || 0) * 0.5 * state.player.tier_level;
+        totalMaintenance += acCost;
 
         return (totalIncome * incomeMultiplier * prestigeMultiplier) - totalMaintenance;
     }
@@ -53,9 +60,15 @@ export class EconomySystem {
             for (const job of jobs) {
                 gross += job.income_per_tick * efficiencyMultiplier;
             }
-            const loadRatio = jobs.reduce((s, j) => s + j.compute_usage, 0) / gpu.compute_power;
-            maintenance += (gpu.purchase_cost * 0.001) * Math.max(0.1, loadRatio);
+            const currentCompute = gpu.compute_power * (gpu.overclock_multiplier || 1.0);
+            const loadRatio = jobs.reduce((s, j) => s + j.compute_usage, 0) / currentCompute;
+            const ocPenalty = Math.pow(gpu.overclock_multiplier || 1.0, 2.0);
+            maintenance += (gpu.purchase_cost * 0.001) * Math.max(0.1, loadRatio) * ocPenalty;
         }
+
+        // Add AC costs
+        const acCost = (state.player.facility_ac_power || 0) * 0.5 * state.player.tier_level;
+        maintenance += acCost;
 
         gross *= incomeMultiplier * prestigeMultiplier;
 

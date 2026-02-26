@@ -20,6 +20,7 @@ export class GameState {
             tick_time: 0,
             prestige_points: 0,
             last_tick_timestamp: Date.now(),
+            facility_ac_power: 0, // Starts at 0%
         };
         this.gpus = [];
         this.jobs = [];
@@ -121,9 +122,12 @@ export class GameState {
 
     getIncomeMultiplier(): number {
         let mult = 1.0;
-        // Apply upgrade multipliers
+        // Apply income-type upgrade multipliers only
+        const incomeUpgradeKeys = new Set(['overclock_basic', 'quantum_optimizer', 'singularity_core']);
         for (const u of this.upgrades) {
-            mult *= u.multiplier_value;
+            if (incomeUpgradeKeys.has(u.upgrade_key)) {
+                mult *= u.multiplier_value;
+            }
         }
         // Apply active event multipliers for income
         for (const ae of this.activeEvents) {
@@ -136,6 +140,14 @@ export class GameState {
 
     getEfficiencyMultiplier(): number {
         let mult = 1.0;
+        // Apply efficiency-type upgrade multipliers
+        const effUpgradeKeys = new Set(['ai_optimizer', 'neural_compiler']);
+        for (const u of this.upgrades) {
+            if (effUpgradeKeys.has(u.upgrade_key)) {
+                mult *= u.multiplier_value;
+            }
+        }
+        // Apply active event multipliers for efficiency
         for (const ae of this.activeEvents) {
             if (ae.event.multiplier_type === 'efficiency') {
                 mult *= ae.event.multiplier_value;
@@ -143,4 +155,5 @@ export class GameState {
         }
         return mult;
     }
+
 }

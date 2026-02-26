@@ -7,6 +7,7 @@ export interface IPlayerState {
     tick_time: number;
     prestige_points: number;
     last_tick_timestamp: number;
+    facility_ac_power: number; // 0 to 100
 }
 
 // ===== GPU =====
@@ -32,6 +33,7 @@ export interface IGPU {
     is_active: number; // 0 or 1
     current_heat: number;
     current_load: number;
+    overclock_multiplier: number; // 1.0 to 3.0
 }
 
 // ===== Job =====

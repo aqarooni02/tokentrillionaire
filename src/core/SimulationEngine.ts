@@ -88,16 +88,22 @@ export class SimulationEngine {
         // --- GPU heat / load simulation ---
         const coolingBonus = this.upgradeSystem.getCoolingBonus(this.state);
         const reliabilityBonus = this.upgradeSystem.getReliabilityBonus(this.state);
+        const acPower = (this.state.player.facility_ac_power || 0) / 100;
 
         for (const gpu of this.state.gpus) {
             if (gpu.is_active) {
+                const currentCompute = gpu.compute_power * (gpu.overclock_multiplier || 1.0);
                 const jobs = this.state.getJobsForGPU(gpu.id);
-                const loadRatio = jobs.reduce((s, j) => s + j.compute_usage, 0) / gpu.compute_power;
+                const loadRatio = jobs.reduce((s, j) => s + j.compute_usage, 0) / currentCompute;
                 gpu.current_load = Math.min(1, loadRatio);
 
                 // Heat rises with load, mitigated by cooling upgrades
+                const overclockHeatPenalty = Math.pow(gpu.overclock_multiplier || 1.0, 2.5);
                 const effectiveEfficiency = gpu.heat_efficiency + coolingBonus;
-                const heatTarget = gpu.current_load * (1 / Math.min(effectiveEfficiency, 0.99));
+
+                let heatTarget = (gpu.current_load * overclockHeatPenalty) * (1 / Math.min(effectiveEfficiency, 0.99));
+                heatTarget -= (heatTarget * 0.5 * acPower); // Up to 50% heat reduction at 100% AC
+
                 gpu.current_heat += (heatTarget - gpu.current_heat) * 0.1;
                 gpu.current_heat = Math.max(0, Math.min(1, gpu.current_heat));
 

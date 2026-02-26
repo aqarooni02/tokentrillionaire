@@ -6,34 +6,38 @@ import { EconomySystem } from '../systems/EconomySystem';
 import { UpgradeSystem, UPGRADE_CATALOG } from '../systems/UpgradeSystem';
 import { IGPUModel, IGameEvent, IJobTemplate } from '../types';
 
+const FONT = 'Courier New, monospace';
+const HUD_HEIGHT = 85;
+const BAR_HEIGHT = 55;
+
 export class UIScene extends Phaser.Scene {
     private engine!: SimulationEngine;
     private gpuSystem!: GPUSystem;
     private jobSystem!: JobSystem;
-    private economySystem: EconomySystem = new EconomySystem();
-    private upgradeSystem: UpgradeSystem = new UpgradeSystem();
+    private economySystem = new EconomySystem();
+    private upgradeSystem = new UpgradeSystem();
 
-    // HUD elements
+    // HUD
     private moneyText!: Phaser.GameObjects.Text;
     private incomeText!: Phaser.GameObjects.Text;
     private tierText!: Phaser.GameObjects.Text;
     private gpuCountText!: Phaser.GameObjects.Text;
     private utilText!: Phaser.GameObjects.Text;
+    private earningsText!: Phaser.GameObjects.Text;
     private prestigeText!: Phaser.GameObjects.Text;
-    private eventBanner!: Phaser.GameObjects.Container;
-    private eventBannerText!: Phaser.GameObjects.Text;
     private autosaveIndicator!: Phaser.GameObjects.Text;
 
-    // Panels
-    private shopContainer!: Phaser.GameObjects.Container;
-    private upgradeContainer!: Phaser.GameObjects.Container;
-    private jobSelectorContainer!: Phaser.GameObjects.Container;
-    private prestigeContainer!: Phaser.GameObjects.Container;
+    // Event banner
+    private eventBanner!: Phaser.GameObjects.Container;
+    private eventBannerBg!: Phaser.GameObjects.Rectangle;
+    private eventBannerText!: Phaser.GameObjects.Text;
 
-    private shopOpen = false;
-    private upgradeOpen = false;
-    private jobSelectorOpen = false;
-    private prestigeOpen = false;
+    // Overlay & active panel
+    private overlay!: Phaser.GameObjects.Rectangle;
+    private activePanel: Phaser.GameObjects.Container | null = null;
+    private activePanelName: string = '';
+
+    // Job selector state
     private jobSelectorGpuId = -1;
 
     constructor() {
@@ -44,796 +48,581 @@ export class UIScene extends Phaser.Scene {
         this.engine = this.registry.get('engine') as SimulationEngine;
         this.gpuSystem = this.registry.get('gpuSystem') as GPUSystem;
         this.jobSystem = this.registry.get('jobSystem') as JobSystem;
-
         const { width, height } = this.scale;
 
-        // ===== TOP HUD BAR =====
-        this.add.rectangle(width / 2, 0, width, 80, 0x0d0d2b, 0.95).setOrigin(0.5, 0);
-        this.add.rectangle(width / 2, 80, width, 2, 0x6366f1).setOrigin(0.5, 0.5);
+        // ===== OVERLAY (click-to-close backdrop for panels) =====
+        this.overlay = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0)
+            .setInteractive()
+            .setDepth(90)
+            .setVisible(false);
+        this.overlay.on('pointerdown', () => this.closeActivePanel());
 
-        // Title
-        this.add.text(20, 8, '⚡ GPU TYCOON', {
-            fontFamily: 'Courier New, monospace',
-            fontSize: '16px',
-            color: '#00ff88',
-            fontStyle: 'bold',
-        });
-
-        // Money display
-        this.moneyText = this.add.text(20, 30, '$500.00', {
-            fontFamily: 'Courier New, monospace',
-            fontSize: '20px',
-            color: '#fbbf24',
-            fontStyle: 'bold',
-        });
-
-        // Income per second
-        this.incomeText = this.add.text(20, 55, '+$0.00/s', {
-            fontFamily: 'Courier New, monospace',
-            fontSize: '12px',
-            color: '#22c55e',
-        });
-
-        // Prestige points
-        this.prestigeText = this.add.text(240, 55, '', {
-            fontFamily: 'Courier New, monospace',
-            fontSize: '11px',
-            color: '#a78bfa',
-        });
-
-        // Lifetime earnings
-        const earningsLabel = this.add.text(240, 30, '', {
-            fontFamily: 'Courier New, monospace',
-            fontSize: '11px',
-            color: '#64748b',
-        });
-
-        // Tier
-        this.tierText = this.add.text(width - 200, 8, 'TIER 1', {
-            fontFamily: 'Courier New, monospace',
-            fontSize: '16px',
-            color: '#6366f1',
-            fontStyle: 'bold',
-        });
-
-        // GPU count
-        this.gpuCountText = this.add.text(width - 200, 30, 'GPUs: 0/4', {
-            fontFamily: 'Courier New, monospace',
-            fontSize: '12px',
-            color: '#94a3b8',
-        });
-
-        // Utilization
-        this.utilText = this.add.text(width - 200, 48, 'Util: 0%', {
-            fontFamily: 'Courier New, monospace',
-            fontSize: '12px',
-            color: '#94a3b8',
-        });
-
-        // Autosave indicator
-        this.autosaveIndicator = this.add
-            .text(width - 10, 68, '', {
-                fontFamily: 'Courier New, monospace',
-                fontSize: '10px',
-                color: '#22c55e',
-            })
-            .setOrigin(1, 0.5)
-            .setAlpha(0);
+        // ===== TOP HUD =====
+        this.createHUD();
 
         // ===== EVENT BANNER =====
-        this.eventBanner = this.add.container(width / 2, -50);
-        const bannerBg = this.add.rectangle(0, 0, 500, 40, 0x1e1b4b, 0.95).setStrokeStyle(1, 0x6366f1);
-        this.eventBannerText = this.add
-            .text(0, 0, '', {
-                fontFamily: 'Courier New, monospace',
-                fontSize: '13px',
-                color: '#fbbf24',
-            })
-            .setOrigin(0.5);
-        this.eventBanner.add([bannerBg, this.eventBannerText]);
+        this.createEventBanner();
 
-        // ===== BOTTOM BUTTONS =====
+        // ===== BOTTOM BAR =====
         this.createBottomBar();
 
-        // ===== PANELS (initially hidden) =====
-        this.createShopPanel();
-        this.createUpgradePanel();
-        this.createJobSelectorPanel();
-        this.createPrestigePanel();
-
-        // ===== EVENT LISTENERS =====
-        this.engine.eventBus.on('tick', () => {
-            this.updateHUD();
-            earningsLabel.setText(`Earned: $${this.formatMoney(this.engine.state.player.lifetime_earnings)}`);
-        });
+        // ===== LISTENERS =====
+        this.engine.eventBus.on('tick', () => this.updateHUD());
         this.engine.eventBus.on('autosaved', () => this.flashAutosave());
-        this.engine.eventBus.on('event-triggered', (event: IGameEvent) => this.showEventBanner(event));
+        this.engine.eventBus.on('event-triggered', (e: IGameEvent) => this.showEventBanner(e));
         this.engine.eventBus.on('event-expired', () => this.hideEventBanner());
-        this.engine.eventBus.on('offline-earnings', (earnings: number) => this.showOfflineEarnings(earnings));
-        this.engine.eventBus.on('tier-up', (data: { from: number; to: number }) => this.showTierUp(data));
-        this.engine.eventBus.on('gpu-crashed', () => this.showCrashNotification());
-        this.engine.eventBus.on('show-job-selector', (gpuId: number) => this.openJobSelector(gpuId));
+        this.engine.eventBus.on('offline-earnings', (e: number) => this.showNotification(`💰 Offline Earnings: $${this.fmt(e)}`, '#fbbf24'));
+        this.engine.eventBus.on('tier-up', (d: { from: number; to: number }) => this.showTierUp(d));
+        this.engine.eventBus.on('gpu-crashed', () => this.showNotification('⚠ GPU CRASHED — Click it to repair!', '#ef4444'));
+        this.engine.eventBus.on('show-job-selector', (id: number) => this.openJobSelector(id));
     }
 
-    // =================== BOTTOM BAR ===================
+    // ═══════════════════════════ HUD ═══════════════════════════
+    private createHUD(): void {
+        const { width } = this.scale;
+        // Background
+        this.add.rectangle(width / 2, 0, width, HUD_HEIGHT, 0x080820, 0.97).setOrigin(0.5, 0).setDepth(80);
+        // Gradient line
+        const g = this.add.graphics().setDepth(80);
+        g.fillGradientStyle(0x6366f1, 0x00ff88, 0x6366f1, 0x00ff88, 1, 1, 1, 1);
+        g.fillRect(0, HUD_HEIGHT - 2, width, 2);
+
+        // Left section
+        this.add.text(16, 8, '⚡ GPU TYCOON', {
+            fontFamily: FONT, fontSize: '14px', color: '#00ff88', fontStyle: 'bold',
+        }).setDepth(81);
+
+        this.moneyText = this.add.text(16, 28, '$500.00', {
+            fontFamily: FONT, fontSize: '22px', color: '#fbbf24', fontStyle: 'bold',
+        }).setDepth(81);
+
+        this.incomeText = this.add.text(16, 55, '+$0.00/s', {
+            fontFamily: FONT, fontSize: '11px', color: '#22c55e',
+        }).setDepth(81);
+
+        this.prestigeText = this.add.text(16, 70, '', {
+            fontFamily: FONT, fontSize: '10px', color: '#a78bfa',
+        }).setDepth(81);
+
+        // Center section
+        this.earningsText = this.add.text(width / 2, 55, '', {
+            fontFamily: FONT, fontSize: '10px', color: '#475569',
+        }).setOrigin(0.5, 0).setDepth(81);
+
+        // Right section
+        this.tierText = this.add.text(width - 16, 8, 'TIER 1', {
+            fontFamily: FONT, fontSize: '16px', color: '#6366f1', fontStyle: 'bold',
+        }).setOrigin(1, 0).setDepth(81);
+
+        this.gpuCountText = this.add.text(width - 16, 30, 'GPUs: 0/4', {
+            fontFamily: FONT, fontSize: '11px', color: '#94a3b8',
+        }).setOrigin(1, 0).setDepth(81);
+
+        this.utilText = this.add.text(width - 16, 46, 'Util: 0.0%', {
+            fontFamily: FONT, fontSize: '11px', color: '#94a3b8',
+        }).setOrigin(1, 0).setDepth(81);
+
+        this.autosaveIndicator = this.add.text(width - 16, 66, '', {
+            fontFamily: FONT, fontSize: '9px', color: '#22c55e',
+        }).setOrigin(1, 0).setAlpha(0).setDepth(81);
+    }
+
+    // ═══════════════════════════ EVENT BANNER ═══════════════════════════
+    private createEventBanner(): void {
+        const { width } = this.scale;
+        this.eventBanner = this.add.container(width / 2, HUD_HEIGHT - 20).setDepth(85).setAlpha(0);
+        this.eventBannerBg = this.add.rectangle(0, 0, 420, 28, 0x1e1b4b, 0.92).setStrokeStyle(1, 0x6366f1);
+        this.eventBannerText = this.add.text(0, 0, '', {
+            fontFamily: FONT, fontSize: '11px', color: '#fbbf24',
+        }).setOrigin(0.5);
+        this.eventBanner.add([this.eventBannerBg, this.eventBannerText]);
+    }
+
+    // ═══════════════════════════ BOTTOM BAR ═══════════════════════════
     private createBottomBar(): void {
         const { width, height } = this.scale;
-        const barY = height - 50;
+        const barY = height - BAR_HEIGHT;
 
-        this.add.rectangle(width / 2, barY, width, 50, 0x0d0d2b, 0.95).setOrigin(0.5, 0);
-        this.add.rectangle(width / 2, barY, width, 2, 0x6366f1).setOrigin(0.5, 0.5);
+        this.add.rectangle(width / 2, barY, width, BAR_HEIGHT, 0x080820, 0.97).setOrigin(0.5, 0).setDepth(80);
+        const g = this.add.graphics().setDepth(80);
+        g.fillGradientStyle(0x00ff88, 0x6366f1, 0x00ff88, 0x6366f1, 1, 1, 1, 1);
+        g.fillRect(0, barY, width, 2);
 
-        const btnY = barY + 25;
-        const spacing = width / 5;
+        const buttons = [
+            { label: '🛒 SHOP', color: '#00ff88', action: () => this.openShop() },
+            { label: '⬆ UPGRADES', color: '#a78bfa', action: () => this.openUpgrades() },
+            { label: '📊 STATS', color: '#3b82f6', action: () => this.openStats() },
+            { label: '🏆 PRESTIGE', color: '#fbbf24', action: () => this.openPrestige() },
+            { label: '🔄 RESET', color: '#ef4444', action: () => { this.engine.reset(); (this.scene.get('GameScene') as any).rebuildGPUCards(); } },
+        ];
 
-        this.createButton(spacing * 0.5, btnY, '🛒 GPU SHOP', '#00ff88', () => this.toggleShop());
-        this.createButton(spacing * 1.5, btnY, '⬆️ UPGRADES', '#a78bfa', () => this.toggleUpgrades());
-        this.createButton(spacing * 2.5, btnY, '📊 STATS', '#3b82f6', () => this.showStats());
-        this.createButton(spacing * 3.5, btnY, '🏆 PRESTIGE', '#fbbf24', () => this.togglePrestige());
-        this.createButton(spacing * 4.5, btnY, '🔄 RESET', '#ef4444', () => {
-            this.engine.reset();
-            (this.scene.get('GameScene') as any).rebuildGPUCards();
+        const btnWidth = Math.min(120, (width - 20) / buttons.length - 8);
+        const totalBtns = buttons.length * (btnWidth + 8) - 8;
+        const startX = (width - totalBtns) / 2 + btnWidth / 2;
+
+        buttons.forEach((btn, i) => {
+            const x = startX + i * (btnWidth + 8);
+            const y = barY + BAR_HEIGHT / 2 + 1;
+            this.createBarButton(x, y, btnWidth, btn.label, btn.color, btn.action);
         });
     }
 
-    private createButton(x: number, y: number, label: string, color: string, onClick: () => void): Phaser.GameObjects.Container {
-        const container = this.add.container(x, y);
-        const bg = this.add
-            .rectangle(0, 0, 130, 32, 0x1a1a3e)
+    private createBarButton(x: number, y: number, w: number, label: string, color: string, onClick: () => void): void {
+        const bg = this.add.rectangle(x, y, w, 32, 0x12122e)
             .setStrokeStyle(1, Phaser.Display.Color.HexStringToColor(color).color)
-            .setInteractive({ useHandCursor: true });
+            .setInteractive({ useHandCursor: true })
+            .setDepth(81);
 
-        const text = this.add
-            .text(0, 0, label, {
-                fontFamily: 'Courier New, monospace',
-                fontSize: '11px',
-                color: color,
-                fontStyle: 'bold',
-            })
-            .setOrigin(0.5);
+        const text = this.add.text(x, y, label, {
+            fontFamily: FONT, fontSize: '10px', color, fontStyle: 'bold',
+        }).setOrigin(0.5).setDepth(81);
 
-        container.add([bg, text]);
-
-        bg.on('pointerover', () => {
-            bg.setFillStyle(0x2a2a5e);
-            this.tweens.add({ targets: container, scaleX: 1.05, scaleY: 1.05, duration: 100 });
-        });
-        bg.on('pointerout', () => {
-            bg.setFillStyle(0x1a1a3e);
-            this.tweens.add({ targets: container, scaleX: 1, scaleY: 1, duration: 100 });
-        });
+        bg.on('pointerover', () => { bg.setFillStyle(0x222255); text.setScale(1.05); });
+        bg.on('pointerout', () => { bg.setFillStyle(0x12122e); text.setScale(1); });
         bg.on('pointerdown', onClick);
-
-        return container;
     }
 
-    // =================== GPU SHOP ===================
-    private createShopPanel(): void {
-        const { width, height } = this.scale;
-        const pw = Math.min(450, width - 40);
-        const ph = height - 180;
-        this.shopContainer = this.add.container(width / 2, height + ph);
+    // ═══════════════════════════ PANEL SYSTEM ═══════════════════════════
+    // Only ONE panel at a time. Overlay closes it.
 
-        const bg = this.add.rectangle(0, 0, pw, ph, 0x0d0d2b, 0.98).setStrokeStyle(2, 0x6366f1);
-        this.shopContainer.add(bg);
-
-        const title = this.add.text(0, -ph / 2 + 20, '🛒 GPU SHOP', {
-            fontFamily: 'Courier New, monospace', fontSize: '18px', color: '#00ff88', fontStyle: 'bold',
-        }).setOrigin(0.5);
-        this.shopContainer.add(title);
-
-        const closeBtn = this.add.text(pw / 2 - 20, -ph / 2 + 10, '✕', {
-            fontFamily: 'Courier New, monospace', fontSize: '20px', color: '#ef4444',
-        }).setOrigin(0.5).setInteractive({ useHandCursor: true });
-        closeBtn.on('pointerdown', () => this.toggleShop());
-        this.shopContainer.add(closeBtn);
-    }
-
-    private toggleShop(): void {
-        if (this.upgradeOpen) this.toggleUpgrades();
-        if (this.prestigeOpen) this.togglePrestige();
-        this.shopOpen = !this.shopOpen;
-        const { height } = this.scale;
-        const ph = height - 180;
-
-        if (this.shopOpen) {
-            this.refreshShopItems();
-            this.tweens.add({ targets: this.shopContainer, y: height / 2 + 10, duration: 300, ease: 'Back.easeOut' });
-        } else {
-            this.tweens.add({ targets: this.shopContainer, y: height + ph, duration: 200, ease: 'Cubic.easeIn' });
-        }
-    }
-
-    private refreshShopItems(): void {
-        while (this.shopContainer.length > 3) {
-            const child = this.shopContainer.getAt(3) as Phaser.GameObjects.GameObject;
-            this.shopContainer.remove(child, true);
-        }
+    private openPanel(name: string, buildFn: (container: Phaser.GameObjects.Container, pw: number, ph: number) => void): void {
+        if (this.activePanelName === name) { this.closeActivePanel(); return; }
+        this.closeActivePanel();
 
         const { width, height } = this.scale;
-        const pw = Math.min(450, width - 40);
-        const ph = height - 180;
-        const models = this.gpuSystem.getAvailableModels(this.engine.state.player.tier_level);
-        const maxSlots = this.engine.getMaxGPUSlots();
-        const currentGPUs = this.engine.state.gpus.length;
-
-        // Capacity info
-        const capText = this.add.text(0, -ph / 2 + 42, `GPU Slots: ${currentGPUs}/${maxSlots}`, {
-            fontFamily: 'Courier New, monospace', fontSize: '11px',
-            color: currentGPUs >= maxSlots ? '#ef4444' : '#64748b',
-        }).setOrigin(0.5);
-        this.shopContainer.add(capText);
-
-        models.forEach((model, i) => {
-            const yOffset = -ph / 2 + 65 + i * 46;
-            const canAfford = this.engine.state.player.money >= model.purchase_cost && currentGPUs < maxSlots;
-
-            const itemBg = this.add
-                .rectangle(0, yOffset, pw - 40, 40, canAfford ? 0x1a1a3e : 0x111122)
-                .setStrokeStyle(1, canAfford ? 0x334155 : 0x1e1e2e)
-                .setInteractive({ useHandCursor: canAfford });
-
-            const nameText = this.add.text(-pw / 2 + 35, yOffset - 8, model.model_name, {
-                fontFamily: 'Courier New, monospace', fontSize: '13px',
-                color: canAfford ? '#e2e8f0' : '#475569', fontStyle: 'bold',
-            }).setOrigin(0, 0.5);
-
-            const specText = this.add.text(-pw / 2 + 35, yOffset + 8,
-                `VRAM: ${model.vram}GB | CP: ${model.compute_power} | T${model.tier}`, {
-                fontFamily: 'Courier New, monospace', fontSize: '10px',
-                color: canAfford ? '#64748b' : '#334155',
-            }).setOrigin(0, 0.5);
-
-            const priceText = this.add.text(pw / 2 - 35, yOffset, `$${model.purchase_cost.toLocaleString()}`, {
-                fontFamily: 'Courier New, monospace', fontSize: '13px',
-                color: canAfford ? '#fbbf24' : '#475569', fontStyle: 'bold',
-            }).setOrigin(1, 0.5);
-
-            if (canAfford) {
-                itemBg.on('pointerover', () => itemBg.setFillStyle(0x2a2a5e));
-                itemBg.on('pointerout', () => itemBg.setFillStyle(0x1a1a3e));
-                itemBg.on('pointerdown', () => {
-                    const gpu = this.gpuSystem.buyGPU(this.engine.state, model.key);
-                    if (gpu) {
-                        console.log(`[UI] Bought GPU: ${gpu.model_name}`);
-                        const availJobs = this.jobSystem.getAvailableJobs(this.engine.state.player.tier_level);
-                        for (const jt of availJobs) {
-                            if (jt.compute_usage <= gpu.compute_power && jt.vram_usage <= gpu.vram) {
-                                this.jobSystem.assignJob(this.engine.state, gpu.id, jt.key);
-                                break;
-                            }
-                        }
-                        this.engine.eventBus.emit('gpu-added', gpu);
-                        this.refreshShopItems();
-                    }
-                });
-            }
-            this.shopContainer.add([itemBg, nameText, specText, priceText]);
-        });
-    }
-
-    // =================== UPGRADE SHOP ===================
-    private createUpgradePanel(): void {
-        const { width, height } = this.scale;
-        const pw = Math.min(480, width - 40);
-        const ph = height - 180;
-        this.upgradeContainer = this.add.container(width / 2, height + ph);
-
-        const bg = this.add.rectangle(0, 0, pw, ph, 0x0d0d2b, 0.98).setStrokeStyle(2, 0xa78bfa);
-        this.upgradeContainer.add(bg);
-
-        const title = this.add.text(0, -ph / 2 + 20, '⬆️ UPGRADES', {
-            fontFamily: 'Courier New, monospace', fontSize: '18px', color: '#a78bfa', fontStyle: 'bold',
-        }).setOrigin(0.5);
-        this.upgradeContainer.add(title);
-
-        const closeBtn = this.add.text(pw / 2 - 20, -ph / 2 + 10, '✕', {
-            fontFamily: 'Courier New, monospace', fontSize: '20px', color: '#ef4444',
-        }).setOrigin(0.5).setInteractive({ useHandCursor: true });
-        closeBtn.on('pointerdown', () => this.toggleUpgrades());
-        this.upgradeContainer.add(closeBtn);
-    }
-
-    private toggleUpgrades(): void {
-        if (this.shopOpen) this.toggleShop();
-        if (this.prestigeOpen) this.togglePrestige();
-        this.upgradeOpen = !this.upgradeOpen;
-        const { height } = this.scale;
-        const ph = height - 180;
-
-        if (this.upgradeOpen) {
-            this.refreshUpgradeItems();
-            this.tweens.add({ targets: this.upgradeContainer, y: height / 2 + 10, duration: 300, ease: 'Back.easeOut' });
-        } else {
-            this.tweens.add({ targets: this.upgradeContainer, y: height + ph, duration: 200, ease: 'Cubic.easeIn' });
-        }
-    }
-
-    private refreshUpgradeItems(): void {
-        while (this.upgradeContainer.length > 3) {
-            const child = this.upgradeContainer.getAt(3) as Phaser.GameObjects.GameObject;
-            this.upgradeContainer.remove(child, true);
-        }
-
-        const { width, height } = this.scale;
-        const pw = Math.min(480, width - 40);
-        const ph = height - 180;
-        const upgrades = this.upgradeSystem.getAvailableUpgrades(this.engine.state.player.tier_level);
-
-        upgrades.forEach((def, i) => {
-            const yOffset = -ph / 2 + 50 + i * 48;
-            const currentLevel = this.upgradeSystem.getUpgradeLevel(this.engine.state, def.key);
-            const cost = this.upgradeSystem.getUpgradeCost(def, currentLevel);
-            const maxed = currentLevel >= def.maxLevel;
-            const canAfford = !maxed && this.engine.state.player.money >= cost;
-
-            const itemBg = this.add
-                .rectangle(0, yOffset, pw - 40, 42, canAfford ? 0x1a1a3e : 0x111122)
-                .setStrokeStyle(1, canAfford ? 0x6d28d9 : 0x1e1e2e)
-                .setInteractive({ useHandCursor: canAfford });
-
-            // Icon + name
-            const nameText = this.add.text(-pw / 2 + 30, yOffset - 9,
-                `${def.icon} ${def.name}`, {
-                fontFamily: 'Courier New, monospace', fontSize: '12px',
-                color: canAfford ? '#e2e8f0' : '#475569', fontStyle: 'bold',
-            }).setOrigin(0, 0.5);
-
-            // Description + level
-            const levelStr = maxed ? 'MAXED' : `Lv ${currentLevel}/${def.maxLevel}`;
-            const descText = this.add.text(-pw / 2 + 30, yOffset + 9,
-                `${def.description} · ${levelStr}`, {
-                fontFamily: 'Courier New, monospace', fontSize: '9px',
-                color: maxed ? '#22c55e' : '#64748b',
-            }).setOrigin(0, 0.5);
-
-            // Price
-            const priceStr = maxed ? '✓ MAX' : `$${cost.toLocaleString()}`;
-            const priceText = this.add.text(pw / 2 - 30, yOffset, priceStr, {
-                fontFamily: 'Courier New, monospace', fontSize: '12px',
-                color: maxed ? '#22c55e' : canAfford ? '#fbbf24' : '#475569', fontStyle: 'bold',
-            }).setOrigin(1, 0.5);
-
-            if (canAfford) {
-                itemBg.on('pointerover', () => itemBg.setFillStyle(0x2a2a5e));
-                itemBg.on('pointerout', () => itemBg.setFillStyle(0x1a1a3e));
-                itemBg.on('pointerdown', () => {
-                    if (this.upgradeSystem.buyUpgrade(this.engine.state, def.key)) {
-                        this.refreshUpgradeItems();
-                        this.showUpgradeFlash(def.icon + ' ' + def.name);
-                    }
-                });
-            }
-
-            this.upgradeContainer.add([itemBg, nameText, descText, priceText]);
-        });
-    }
-
-    // =================== JOB SELECTOR ===================
-    private createJobSelectorPanel(): void {
-        const { width, height } = this.scale;
-        const pw = 380;
-        const ph = 350;
-        this.jobSelectorContainer = this.add.container(width / 2, height + ph);
-
-        const bg = this.add.rectangle(0, 0, pw, ph, 0x0d0d2b, 0.98).setStrokeStyle(2, 0x3b82f6);
-        this.jobSelectorContainer.add(bg);
-
-        const title = this.add.text(0, -ph / 2 + 20, '📋 ASSIGN JOB', {
-            fontFamily: 'Courier New, monospace', fontSize: '16px', color: '#3b82f6', fontStyle: 'bold',
-        }).setOrigin(0.5);
-        this.jobSelectorContainer.add(title);
-
-        const closeBtn = this.add.text(pw / 2 - 20, -ph / 2 + 10, '✕', {
-            fontFamily: 'Courier New, monospace', fontSize: '20px', color: '#ef4444',
-        }).setOrigin(0.5).setInteractive({ useHandCursor: true });
-        closeBtn.on('pointerdown', () => this.closeJobSelector());
-        this.jobSelectorContainer.add(closeBtn);
-    }
-
-    private openJobSelector(gpuId: number): void {
-        this.jobSelectorGpuId = gpuId;
-        this.jobSelectorOpen = true;
-        this.refreshJobSelectorItems();
-        const { height } = this.scale;
-        this.tweens.add({ targets: this.jobSelectorContainer, y: height / 2, duration: 250, ease: 'Back.easeOut' });
-    }
-
-    private closeJobSelector(): void {
-        this.jobSelectorOpen = false;
-        const { height } = this.scale;
-        this.tweens.add({ targets: this.jobSelectorContainer, y: height + 350, duration: 200, ease: 'Cubic.easeIn' });
-    }
-
-    private refreshJobSelectorItems(): void {
-        while (this.jobSelectorContainer.length > 3) {
-            const child = this.jobSelectorContainer.getAt(3) as Phaser.GameObjects.GameObject;
-            this.jobSelectorContainer.remove(child, true);
-        }
-
-        const pw = 380;
-        const ph = 350;
-        const gpu = this.engine.state.getGPUById(this.jobSelectorGpuId);
-        if (!gpu) return;
-
-        const availVRAM = this.engine.state.getAvailableVRAMForGPU(gpu.id);
-        const availCompute = this.engine.state.getAvailableComputeForGPU(gpu.id);
-
-        // GPU info line
-        const infoText = this.add.text(0, -ph / 2 + 42,
-            `${gpu.model_name} | Free VRAM: ${availVRAM}GB | Free CP: ${availCompute}`, {
-            fontFamily: 'Courier New, monospace', fontSize: '10px', color: '#64748b',
-        }).setOrigin(0.5);
-        this.jobSelectorContainer.add(infoText);
-
-        const jobs = this.jobSystem.getAvailableJobs(this.engine.state.player.tier_level);
-
-        jobs.forEach((jt, i) => {
-            const yOffset = -ph / 2 + 65 + i * 40;
-            const fits = jt.vram_usage <= availVRAM && jt.compute_usage <= availCompute;
-
-            const itemBg = this.add
-                .rectangle(0, yOffset, pw - 40, 34, fits ? 0x1a1a3e : 0x111122)
-                .setStrokeStyle(1, fits ? 0x1e40af : 0x1e1e2e)
-                .setInteractive({ useHandCursor: fits });
-
-            const nameText = this.add.text(-pw / 2 + 30, yOffset - 6, jt.job_type, {
-                fontFamily: 'Courier New, monospace', fontSize: '11px',
-                color: fits ? '#e2e8f0' : '#475569', fontStyle: 'bold',
-            }).setOrigin(0, 0.5);
-
-            const specText = this.add.text(-pw / 2 + 30, yOffset + 8,
-                `VRAM: ${jt.vram_usage}GB | CP: ${jt.compute_usage} | +$${jt.income_per_tick}/s`, {
-                fontFamily: 'Courier New, monospace', fontSize: '9px',
-                color: fits ? '#22c55e' : '#334155',
-            }).setOrigin(0, 0.5);
-
-            if (fits) {
-                itemBg.on('pointerover', () => itemBg.setFillStyle(0x1e3a5f));
-                itemBg.on('pointerout', () => itemBg.setFillStyle(0x1a1a3e));
-                itemBg.on('pointerdown', () => {
-                    const job = this.jobSystem.assignJob(this.engine.state, this.jobSelectorGpuId, jt.key);
-                    if (job) {
-                        console.log(`[UI] Assigned job: ${job.job_type} to GPU ${this.jobSelectorGpuId}`);
-                        this.refreshJobSelectorItems();
-                    }
-                });
-            }
-
-            this.jobSelectorContainer.add([itemBg, nameText, specText]);
-        });
-    }
-
-    // =================== PRESTIGE PANEL ===================
-    private createPrestigePanel(): void {
-        const { width, height } = this.scale;
-        const pw = 400;
-        const ph = 300;
-        this.prestigeContainer = this.add.container(width / 2, height + ph);
-
-        const bg = this.add.rectangle(0, 0, pw, ph, 0x0d0d2b, 0.98).setStrokeStyle(2, 0xfbbf24);
-        this.prestigeContainer.add(bg);
-
-        const title = this.add.text(0, -ph / 2 + 20, '🏆 PRESTIGE', {
-            fontFamily: 'Courier New, monospace', fontSize: '18px', color: '#fbbf24', fontStyle: 'bold',
-        }).setOrigin(0.5);
-        this.prestigeContainer.add(title);
-
-        const closeBtn = this.add.text(pw / 2 - 20, -ph / 2 + 10, '✕', {
-            fontFamily: 'Courier New, monospace', fontSize: '20px', color: '#ef4444',
-        }).setOrigin(0.5).setInteractive({ useHandCursor: true });
-        closeBtn.on('pointerdown', () => this.togglePrestige());
-        this.prestigeContainer.add(closeBtn);
-    }
-
-    private togglePrestige(): void {
-        if (this.shopOpen) this.toggleShop();
-        if (this.upgradeOpen) this.toggleUpgrades();
-        this.prestigeOpen = !this.prestigeOpen;
-        const { height } = this.scale;
-
-        if (this.prestigeOpen) {
-            this.refreshPrestigePanel();
-            this.tweens.add({ targets: this.prestigeContainer, y: height / 2, duration: 300, ease: 'Back.easeOut' });
-        } else {
-            this.tweens.add({ targets: this.prestigeContainer, y: height + 300, duration: 200, ease: 'Cubic.easeIn' });
-        }
-    }
-
-    private refreshPrestigePanel(): void {
-        while (this.prestigeContainer.length > 3) {
-            const child = this.prestigeContainer.getAt(3) as Phaser.GameObjects.GameObject;
-            this.prestigeContainer.remove(child, true);
-        }
-
-        const pw = 400;
-        const ph = 300;
-        const state = this.engine.state;
-        const lifetime = state.player.lifetime_earnings;
-        const currentPoints = state.player.prestige_points;
-        const canPrestige = lifetime >= 100_000;
-        const pointsToEarn = canPrestige ? Math.floor(Math.sqrt(lifetime / 10000)) : 0;
-        const currentMult = this.engine.getPrestigeMultiplier();
-
-        const infoLines = [
-            `Current Points: ${currentPoints}`,
-            `Income Boost: ${((currentMult - 1) * 100).toFixed(0)}% (+5% per point)`,
-            '',
-            `Lifetime Earnings: $${this.formatMoney(lifetime)}`,
-            `Requirement: $100K lifetime earnings`,
-            '',
-            canPrestige
-                ? `Prestige now for ${pointsToEarn} points!`
-                : `Need $${this.formatMoney(100_000 - lifetime)} more to prestige`,
-        ];
-
-        infoLines.forEach((line, i) => {
-            const y = -ph / 2 + 55 + i * 20;
-            const text = this.add.text(0, y, line, {
-                fontFamily: 'Courier New, monospace', fontSize: '11px',
-                color: line.startsWith('Prestige now') ? '#fbbf24' : '#94a3b8',
-            }).setOrigin(0.5);
-            this.prestigeContainer.add(text);
-        });
-
-        // Prestige button
-        if (canPrestige) {
-            const btnBg = this.add
-                .rectangle(0, ph / 2 - 40, 200, 36, 0x78350f)
-                .setStrokeStyle(2, 0xfbbf24)
-                .setInteractive({ useHandCursor: true });
-            const btnText = this.add.text(0, ph / 2 - 40, '🏆 PRESTIGE NOW', {
-                fontFamily: 'Courier New, monospace', fontSize: '13px', color: '#fbbf24', fontStyle: 'bold',
-            }).setOrigin(0.5);
-
-            btnBg.on('pointerover', () => btnBg.setFillStyle(0x92400e));
-            btnBg.on('pointerout', () => btnBg.setFillStyle(0x78350f));
-            btnBg.on('pointerdown', () => {
-                const result = this.engine.prestige();
-                if (result) {
-                    this.togglePrestige();
-                    (this.scene.get('GameScene') as any).rebuildGPUCards();
-                    this.showPrestigeAnimation(result.earned);
-                    this.engine.start();
-                }
-            });
-            this.prestigeContainer.add([btnBg, btnText]);
-        }
-    }
-
-    // =================== HUD UPDATE ===================
-    private updateHUD(): void {
-        const state = this.engine.state;
-        const breakdown = this.economySystem.getIncomeBreakdown(state);
-
-        this.moneyText.setText(`$${this.formatMoney(state.player.money)}`);
-        this.incomeText.setText(`${breakdown.net >= 0 ? '+' : ''}$${this.formatMoney(breakdown.net)}/s`);
-        this.incomeText.setColor(breakdown.net >= 0 ? '#22c55e' : '#ef4444');
-
-        this.tierText.setText(`TIER ${state.player.tier_level}`);
-
-        const maxSlots = this.engine.getMaxGPUSlots();
-        this.gpuCountText.setText(`GPUs: ${state.gpus.length}/${maxSlots} (${state.getActiveGPUs().length} active)`);
-
-        const util = state.getUtilization() * 100;
-        this.utilText.setText(`Util: ${util.toFixed(1)}%`);
-        this.utilText.setColor(util > 80 ? '#ef4444' : util > 50 ? '#fbbf24' : '#22c55e');
-
-        // Prestige info
-        const pp = state.player.prestige_points;
-        this.prestigeText.setText(pp > 0 ? `★ ${pp} prestige (${((this.engine.getPrestigeMultiplier() - 1) * 100).toFixed(0)}% boost)` : '');
-
-        // Active events display
-        if (state.activeEvents.length > 0) {
-            const evt = state.activeEvents[0];
-            this.eventBannerText.setText(`${evt.event.title} (${evt.remaining_ticks}s)`);
-        }
-    }
-
-    // =================== NOTIFICATIONS ===================
-    private showTierUp(data: { from: number; to: number }): void {
-        const { width, height } = this.scale;
-        const tierNames = ['', 'BUDGET', 'CONSUMER', 'PROSUMER', 'DATACENTER', 'EXOTIC'];
-
-        const container = this.add.container(width / 2, height / 2);
-        const bg = this.add.rectangle(0, 0, 350, 120, 0x1e1b4b, 0.95).setStrokeStyle(2, 0xfbbf24);
-        const icon = this.add.text(0, -25, '🎉', { fontSize: '32px' }).setOrigin(0.5);
-        const titleText = this.add.text(0, 10, `TIER ${data.to} UNLOCKED!`, {
-            fontFamily: 'Courier New, monospace', fontSize: '18px', color: '#fbbf24', fontStyle: 'bold',
-        }).setOrigin(0.5);
-        const subText = this.add.text(0, 35, `Welcome to ${tierNames[data.to]} tier!`, {
-            fontFamily: 'Courier New, monospace', fontSize: '12px', color: '#94a3b8',
-        }).setOrigin(0.5);
-
-        container.add([bg, icon, titleText, subText]);
-        container.setAlpha(0).setScale(0.5);
-
-        this.tweens.add({
-            targets: container,
-            alpha: 1,
-            scaleX: 1,
-            scaleY: 1,
-            duration: 400,
-            ease: 'Back.easeOut',
-            onComplete: () => {
-                this.tweens.add({
-                    targets: container,
-                    alpha: 0,
-                    y: height / 2 - 30,
-                    delay: 2500,
-                    duration: 600,
-                    onComplete: () => container.destroy(),
-                });
-            },
-        });
-    }
-
-    private showCrashNotification(): void {
-        const { width } = this.scale;
-        const text = this.add.text(width / 2, 130, '⚠ GPU CRASHED! Click card to repair', {
-            fontFamily: 'Courier New, monospace', fontSize: '13px', color: '#ef4444',
-            backgroundColor: '#1a0a0a', padding: { x: 12, y: 6 },
-        }).setOrigin(0.5).setAlpha(0);
-
-        this.tweens.add({
-            targets: text,
-            alpha: 1,
-            duration: 300,
-            onComplete: () => {
-                this.tweens.add({
-                    targets: text, alpha: 0, delay: 3000, duration: 800,
-                    onComplete: () => text.destroy(),
-                });
-            },
-        });
-    }
-
-    private showUpgradeFlash(name: string): void {
-        const { width } = this.scale;
-        const text = this.add.text(width / 2, 130, `⬆️ ${name} upgraded!`, {
-            fontFamily: 'Courier New, monospace', fontSize: '13px', color: '#a78bfa',
-            backgroundColor: '#1b0b3b', padding: { x: 12, y: 6 },
-        }).setOrigin(0.5).setAlpha(0);
-
-        this.tweens.add({
-            targets: text,
-            alpha: 1, y: 120, duration: 300,
-            onComplete: () => {
-                this.tweens.add({
-                    targets: text, alpha: 0, delay: 1500, duration: 600,
-                    onComplete: () => text.destroy(),
-                });
-            },
-        });
-    }
-
-    private showPrestigeAnimation(points: number): void {
-        const { width, height } = this.scale;
-        const container = this.add.container(width / 2, height / 2);
-        const bg = this.add.rectangle(0, 0, 400, 150, 0x1e1b4b, 0.98).setStrokeStyle(2, 0xfbbf24);
-        const icon = this.add.text(0, -35, '🏆', { fontSize: '36px' }).setOrigin(0.5);
-        const title = this.add.text(0, 5, 'PRESTIGE!', {
-            fontFamily: 'Courier New, monospace', fontSize: '24px', color: '#fbbf24', fontStyle: 'bold',
-        }).setOrigin(0.5);
-        const sub = this.add.text(0, 35, `Earned ${points} prestige points!`, {
-            fontFamily: 'Courier New, monospace', fontSize: '14px', color: '#94a3b8',
-        }).setOrigin(0.5);
-        const bonus = this.add.text(0, 55, `Total: ${this.engine.state.player.prestige_points} pts (+${((this.engine.getPrestigeMultiplier() - 1) * 100).toFixed(0)}% income)`, {
-            fontFamily: 'Courier New, monospace', fontSize: '11px', color: '#a78bfa',
-        }).setOrigin(0.5);
-
-        container.add([bg, icon, title, sub, bonus]);
-        container.setAlpha(0).setScale(0.3);
-
-        this.tweens.add({
-            targets: container,
-            alpha: 1, scaleX: 1, scaleY: 1, duration: 500, ease: 'Back.easeOut',
-            onComplete: () => {
-                this.tweens.add({
-                    targets: container, alpha: 0, delay: 3000, duration: 800,
-                    onComplete: () => container.destroy(),
-                });
-            },
-        });
-    }
-
-    private showStats(): void {
-        const { width, height } = this.scale;
-        const state = this.engine.state;
-        const breakdown = this.economySystem.getIncomeBreakdown(state);
-
-        const lines = [
-            '📊 GAME STATISTICS',
-            '',
-            `Money: $${this.formatMoney(state.player.money)}`,
-            `Lifetime Earned: $${this.formatMoney(state.player.lifetime_earnings)}`,
-            `Tier: ${state.player.tier_level} | Prestige: ${state.player.prestige_points} pts`,
-            '',
-            `GPUs: ${state.gpus.length} (${state.getActiveGPUs().length} active)`,
-            `Jobs Running: ${state.jobs.length}`,
-            `Utilization: ${(state.getUtilization() * 100).toFixed(1)}%`,
-            '',
-            `Income: +$${this.formatMoney(breakdown.gross)}/s`,
-            `Maintenance: -$${this.formatMoney(breakdown.maintenance)}/s`,
-            `Net: ${breakdown.net >= 0 ? '+' : ''}$${this.formatMoney(breakdown.net)}/s`,
-            `Multipliers: ×${breakdown.multipliers.income.toFixed(2)} income, ×${breakdown.multipliers.efficiency.toFixed(2)} eff`,
-            '',
-            `Upgrades: ${state.upgrades.length}`,
-            `Play Time: ${Math.floor(state.player.tick_time / 60)}m ${state.player.tick_time % 60}s`,
-        ];
-
-        const container = this.add.container(width / 2, height / 2);
-        const bg = this.add.rectangle(0, 0, 400, lines.length * 18 + 40, 0x0d0d2b, 0.98).setStrokeStyle(2, 0x3b82f6);
+        const pw = Math.min(460, width - 30);
+        const ph = Math.min(height - HUD_HEIGHT - BAR_HEIGHT - 20, 450);
+        const cx = width / 2;
+        const cy = HUD_HEIGHT + (height - HUD_HEIGHT - BAR_HEIGHT) / 2;
+
+        // Show overlay
+        this.overlay.setVisible(true);
+        this.tweens.add({ targets: this.overlay, fillAlpha: 0.4, duration: 200 });
+
+        const container = this.add.container(cx, cy).setDepth(100);
+
+        // Panel BG with rounded feel
+        const bg = this.add.rectangle(0, 0, pw, ph, 0x0a0a28, 0.98).setStrokeStyle(2, 0x6366f1);
         container.add(bg);
 
-        lines.forEach((line, i) => {
-            const y = -((lines.length * 18) / 2) + 15 + i * 18;
-            const isHeader = i === 0;
-            const text = this.add.text(0, y, line, {
-                fontFamily: 'Courier New, monospace',
-                fontSize: isHeader ? '14px' : '11px',
-                color: isHeader ? '#3b82f6' : '#94a3b8',
-                fontStyle: isHeader ? 'bold' : 'normal',
-            }).setOrigin(0.5);
-            container.add(text);
-        });
+        buildFn(container, pw, ph);
 
-        container.setAlpha(0);
-        const closeBg = this.add.rectangle(0, 0, 400, lines.length * 18 + 40, 0x000000, 0.01)
-            .setInteractive({ useHandCursor: true });
-        closeBg.on('pointerdown', () => {
-            this.tweens.add({
-                targets: container, alpha: 0, duration: 200, onComplete: () => container.destroy(),
-            });
-        });
-        container.add(closeBg);
+        // Close button
+        const closeBtn = this.add.text(pw / 2 - 16, -ph / 2 + 8, '✕', {
+            fontFamily: FONT, fontSize: '18px', color: '#ef4444',
+        }).setOrigin(0.5, 0).setInteractive({ useHandCursor: true });
+        closeBtn.on('pointerdown', () => this.closeActivePanel());
+        closeBtn.on('pointerover', () => closeBtn.setColor('#f87171'));
+        closeBtn.on('pointerout', () => closeBtn.setColor('#ef4444'));
+        container.add(closeBtn);
 
-        this.tweens.add({ targets: container, alpha: 1, duration: 300 });
+        // Entrance animation
+        container.setAlpha(0).setScale(0.92);
+        this.tweens.add({ targets: container, alpha: 1, scaleX: 1, scaleY: 1, duration: 200, ease: 'Cubic.easeOut' });
+
+        this.activePanel = container;
+        this.activePanelName = name;
     }
 
-    // =================== UTILITY ===================
-    private formatMoney(value: number): string {
-        if (value >= 1_000_000_000) return (value / 1_000_000_000).toFixed(2) + 'B';
-        if (value >= 1_000_000) return (value / 1_000_000).toFixed(2) + 'M';
-        if (value >= 10_000) return (value / 1_000).toFixed(2) + 'K';
-        return value.toFixed(2);
+    private closeActivePanel(): void {
+        if (!this.activePanel) return;
+        const panel = this.activePanel;
+        this.activePanel = null;
+        this.activePanelName = '';
+
+        this.tweens.add({
+            targets: panel, alpha: 0, scaleX: 0.95, scaleY: 0.95, duration: 150,
+            onComplete: () => panel.destroy(),
+        });
+        this.tweens.add({ targets: this.overlay, fillAlpha: 0, duration: 150, onComplete: () => this.overlay.setVisible(false) });
+    }
+
+    // ═══════════════════════════ GPU SHOP ═══════════════════════════
+    private openShop(): void {
+        this.openPanel('shop', (c, pw, ph) => {
+            c.add(this.add.text(0, -ph / 2 + 18, '🛒 GPU SHOP', {
+                fontFamily: FONT, fontSize: '16px', color: '#00ff88', fontStyle: 'bold',
+            }).setOrigin(0.5));
+
+            const models = this.gpuSystem.getAvailableModels(this.engine.state.player.tier_level);
+            const maxSlots = this.engine.getMaxGPUSlots();
+            const current = this.engine.state.gpus.length;
+
+            c.add(this.add.text(0, -ph / 2 + 40, `Slots: ${current}/${maxSlots}`, {
+                fontFamily: FONT, fontSize: '10px', color: current >= maxSlots ? '#ef4444' : '#64748b',
+            }).setOrigin(0.5));
+
+            const startY = -ph / 2 + 60;
+            const itemH = 44;
+            models.forEach((model, i) => {
+                const y = startY + i * itemH;
+                if (y + itemH / 2 > ph / 2 - 10) return; // don't draw outside panel
+
+                const canAfford = this.engine.state.player.money >= model.purchase_cost && current < maxSlots;
+                const itemBg = this.add.rectangle(0, y, pw - 30, itemH - 4, canAfford ? 0x111138 : 0x0c0c20)
+                    .setStrokeStyle(1, canAfford ? 0x1e3a5f : 0x151530)
+                    .setInteractive({ useHandCursor: canAfford });
+
+                c.add(itemBg);
+                c.add(this.add.text(-pw / 2 + 28, y - 8, model.model_name, {
+                    fontFamily: FONT, fontSize: '12px', color: canAfford ? '#e2e8f0' : '#3b3b5c', fontStyle: 'bold',
+                }).setOrigin(0, 0.5));
+                c.add(this.add.text(-pw / 2 + 28, y + 8, `VRAM:${model.vram}GB | CP:${model.compute_power} | T${model.tier}`, {
+                    fontFamily: FONT, fontSize: '9px', color: canAfford ? '#64748b' : '#2a2a44',
+                }).setOrigin(0, 0.5));
+                c.add(this.add.text(pw / 2 - 28, y, `$${model.purchase_cost.toLocaleString()}`, {
+                    fontFamily: FONT, fontSize: '12px', color: canAfford ? '#fbbf24' : '#3b3b5c', fontStyle: 'bold',
+                }).setOrigin(1, 0.5));
+
+                if (canAfford) {
+                    itemBg.on('pointerover', () => itemBg.setFillStyle(0x1a1a50));
+                    itemBg.on('pointerout', () => itemBg.setFillStyle(0x111138));
+                    itemBg.on('pointerdown', () => {
+                        const gpu = this.gpuSystem.buyGPU(this.engine.state, model.key);
+                        if (gpu) {
+                            const avail = this.jobSystem.getAvailableJobs(this.engine.state.player.tier_level);
+                            for (const jt of avail) {
+                                if (jt.compute_usage <= gpu.compute_power && jt.vram_usage <= gpu.vram) {
+                                    this.jobSystem.assignJob(this.engine.state, gpu.id, jt.key);
+                                    break;
+                                }
+                            }
+                            this.engine.eventBus.emit('gpu-added', gpu);
+                            this.showNotification(`🛒 Purchased ${gpu.model_name}!`, '#00ff88');
+                            this.closeActivePanel();
+                            this.openShop(); // refresh
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    // ═══════════════════════════ UPGRADES ═══════════════════════════
+    private openUpgrades(): void {
+        this.openPanel('upgrades', (c, pw, ph) => {
+            c.add(this.add.text(0, -ph / 2 + 18, '⬆ UPGRADES', {
+                fontFamily: FONT, fontSize: '16px', color: '#a78bfa', fontStyle: 'bold',
+            }).setOrigin(0.5));
+
+            const upgrades = this.upgradeSystem.getAvailableUpgrades(this.engine.state.player.tier_level);
+            const startY = -ph / 2 + 48;
+            const itemH = 46;
+
+            upgrades.forEach((def, i) => {
+                const y = startY + i * itemH;
+                if (y + itemH / 2 > ph / 2 - 10) return;
+
+                const lvl = this.upgradeSystem.getUpgradeLevel(this.engine.state, def.key);
+                const cost = this.upgradeSystem.getUpgradeCost(def, lvl);
+                const maxed = lvl >= def.maxLevel;
+                const canAfford = !maxed && this.engine.state.player.money >= cost;
+
+                const itemBg = this.add.rectangle(0, y, pw - 30, itemH - 4, canAfford ? 0x111138 : 0x0c0c20)
+                    .setStrokeStyle(1, canAfford ? 0x4c1d95 : 0x151530)
+                    .setInteractive({ useHandCursor: canAfford });
+                c.add(itemBg);
+
+                c.add(this.add.text(-pw / 2 + 28, y - 10, `${def.icon} ${def.name}`, {
+                    fontFamily: FONT, fontSize: '11px', color: canAfford ? '#e2e8f0' : maxed ? '#22c55e' : '#3b3b5c', fontStyle: 'bold',
+                }).setOrigin(0, 0.5));
+
+                const lvlStr = maxed ? '✓MAX' : `Lv${lvl}/${def.maxLevel}`;
+                c.add(this.add.text(-pw / 2 + 28, y + 6, `${def.description}`, {
+                    fontFamily: FONT, fontSize: '8px', color: '#475569',
+                }).setOrigin(0, 0.5));
+                c.add(this.add.text(-pw / 2 + 28, y + 18, lvlStr, {
+                    fontFamily: FONT, fontSize: '8px', color: maxed ? '#22c55e' : '#64748b',
+                }).setOrigin(0, 0.5));
+
+                const priceStr = maxed ? '✓' : `$${cost.toLocaleString()}`;
+                c.add(this.add.text(pw / 2 - 28, y, priceStr, {
+                    fontFamily: FONT, fontSize: '12px', color: maxed ? '#22c55e' : canAfford ? '#fbbf24' : '#3b3b5c', fontStyle: 'bold',
+                }).setOrigin(1, 0.5));
+
+                if (canAfford) {
+                    itemBg.on('pointerover', () => itemBg.setFillStyle(0x1a1a50));
+                    itemBg.on('pointerout', () => itemBg.setFillStyle(0x111138));
+                    itemBg.on('pointerdown', () => {
+                        if (this.upgradeSystem.buyUpgrade(this.engine.state, def.key)) {
+                            this.showNotification(`⬆ ${def.name} upgraded!`, '#a78bfa');
+                            this.closeActivePanel();
+                            this.openUpgrades(); // refresh
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    // ═══════════════════════════ JOB SELECTOR ═══════════════════════════
+    private openJobSelector(gpuId: number): void {
+        this.jobSelectorGpuId = gpuId;
+        this.openPanel('jobs', (c, pw, ph) => {
+            const gpu = this.engine.state.getGPUById(gpuId);
+            if (!gpu) return;
+
+            c.add(this.add.text(0, -ph / 2 + 18, `📋 ASSIGN JOB — ${gpu.model_name}`, {
+                fontFamily: FONT, fontSize: '14px', color: '#3b82f6', fontStyle: 'bold',
+            }).setOrigin(0.5));
+
+            const availV = this.engine.state.getAvailableVRAMForGPU(gpuId);
+            const availC = this.engine.state.getAvailableComputeForGPU(gpuId);
+            c.add(this.add.text(0, -ph / 2 + 38, `Free: ${availV}GB VRAM | ${availC} CP`, {
+                fontFamily: FONT, fontSize: '10px', color: '#475569',
+            }).setOrigin(0.5));
+
+            const jobs = this.jobSystem.getAvailableJobs(this.engine.state.player.tier_level);
+            const startY = -ph / 2 + 58;
+            const itemH = 38;
+
+            jobs.forEach((jt, i) => {
+                const y = startY + i * itemH;
+                if (y + itemH / 2 > ph / 2 - 10) return;
+
+                const fits = jt.vram_usage <= availV && jt.compute_usage <= availC;
+                const itemBg = this.add.rectangle(0, y, pw - 30, itemH - 4, fits ? 0x111138 : 0x0c0c20)
+                    .setStrokeStyle(1, fits ? 0x1e40af : 0x151530)
+                    .setInteractive({ useHandCursor: fits });
+                c.add(itemBg);
+
+                c.add(this.add.text(-pw / 2 + 28, y - 6, jt.job_type, {
+                    fontFamily: FONT, fontSize: '11px', color: fits ? '#e2e8f0' : '#3b3b5c', fontStyle: 'bold',
+                }).setOrigin(0, 0.5));
+                c.add(this.add.text(-pw / 2 + 28, y + 8, `V:${jt.vram_usage}GB CP:${jt.compute_usage}`, {
+                    fontFamily: FONT, fontSize: '8px', color: fits ? '#475569' : '#2a2a44',
+                }).setOrigin(0, 0.5));
+                c.add(this.add.text(pw / 2 - 28, y, `+$${jt.income_per_tick}/s`, {
+                    fontFamily: FONT, fontSize: '11px', color: fits ? '#22c55e' : '#2a2a44', fontStyle: 'bold',
+                }).setOrigin(1, 0.5));
+
+                if (fits) {
+                    itemBg.on('pointerover', () => itemBg.setFillStyle(0x1a1a50));
+                    itemBg.on('pointerout', () => itemBg.setFillStyle(0x111138));
+                    itemBg.on('pointerdown', () => {
+                        const job = this.jobSystem.assignJob(this.engine.state, gpuId, jt.key);
+                        if (job) {
+                            this.showNotification(`📋 ${job.job_type} assigned!`, '#3b82f6');
+                            this.closeActivePanel();
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    // ═══════════════════════════ PRESTIGE ═══════════════════════════
+    private openPrestige(): void {
+        this.openPanel('prestige', (c, pw, ph) => {
+            c.add(this.add.text(0, -ph / 2 + 18, '🏆 PRESTIGE', {
+                fontFamily: FONT, fontSize: '16px', color: '#fbbf24', fontStyle: 'bold',
+            }).setOrigin(0.5));
+
+            const s = this.engine.state;
+            const lifetime = s.player.lifetime_earnings;
+            const pts = s.player.prestige_points;
+            const mult = this.engine.getPrestigeMultiplier();
+            const canPrestige = lifetime >= 100_000;
+            const toEarn = canPrestige ? Math.floor(Math.sqrt(lifetime / 10000)) : 0;
+
+            const lines: [string, string][] = [
+                ['Prestige Points:', `${pts}`],
+                ['Income Boost:', `+${((mult - 1) * 100).toFixed(0)}% (5% per pt)`],
+                ['', ''],
+                ['Lifetime Earned:', `$${this.fmt(lifetime)}`],
+                ['Requirement:', '$100K lifetime'],
+                ['', ''],
+                canPrestige
+                    ? ['You can prestige for:', `${toEarn} points!`]
+                    : ['Need more:', `$${this.fmt(Math.max(0, 100_000 - lifetime))}`],
+            ];
+
+            lines.forEach(([label, value], i) => {
+                const y = -ph / 2 + 55 + i * 22;
+                if (label) {
+                    c.add(this.add.text(-pw / 4, y, label, {
+                        fontFamily: FONT, fontSize: '11px', color: '#94a3b8',
+                    }).setOrigin(0, 0.5));
+                    c.add(this.add.text(pw / 4, y, value, {
+                        fontFamily: FONT, fontSize: '11px', color: '#e2e8f0', fontStyle: 'bold',
+                    }).setOrigin(1, 0.5));
+                }
+            });
+
+            // Warning text
+            c.add(this.add.text(0, ph / 2 - 70, canPrestige ? 'This will reset GPUs, jobs & upgrades!' : '', {
+                fontFamily: FONT, fontSize: '9px', color: '#f97316',
+            }).setOrigin(0.5));
+
+            if (canPrestige) {
+                const btnBg = this.add.rectangle(0, ph / 2 - 40, 200, 34, 0x78350f)
+                    .setStrokeStyle(2, 0xfbbf24)
+                    .setInteractive({ useHandCursor: true });
+                const btnTxt = this.add.text(0, ph / 2 - 40, '🏆 PRESTIGE NOW', {
+                    fontFamily: FONT, fontSize: '12px', color: '#fbbf24', fontStyle: 'bold',
+                }).setOrigin(0.5);
+                btnBg.on('pointerover', () => btnBg.setFillStyle(0x92400e));
+                btnBg.on('pointerout', () => btnBg.setFillStyle(0x78350f));
+                btnBg.on('pointerdown', () => {
+                    const result = this.engine.prestige();
+                    if (result) {
+                        this.closeActivePanel();
+                        (this.scene.get('GameScene') as any).rebuildGPUCards();
+                        this.showPrestigeAnim(result.earned);
+                        this.engine.start();
+                    }
+                });
+                c.add([btnBg, btnTxt]);
+
+                // Pulsing glow
+                this.tweens.add({ targets: btnBg, alpha: { from: 1, to: 0.7 }, duration: 600, yoyo: true, repeat: -1 });
+            }
+        });
+    }
+
+    // ═══════════════════════════ STATS ═══════════════════════════
+    private openStats(): void {
+        this.openPanel('stats', (c, pw, ph) => {
+            c.add(this.add.text(0, -ph / 2 + 18, '📊 STATISTICS', {
+                fontFamily: FONT, fontSize: '16px', color: '#3b82f6', fontStyle: 'bold',
+            }).setOrigin(0.5));
+
+            const s = this.engine.state;
+            const b = this.economySystem.getIncomeBreakdown(s);
+
+            const rows: [string, string, string][] = [
+                ['💰', 'Balance', `$${this.fmt(s.player.money)}`],
+                ['📈', 'Lifetime Earned', `$${this.fmt(s.player.lifetime_earnings)}`],
+                ['🏅', 'Tier', `${s.player.tier_level}`],
+                ['★', 'Prestige Points', `${s.player.prestige_points}`],
+                ['', '', ''],
+                ['🖥️', 'GPUs', `${s.gpus.length} (${s.getActiveGPUs().length} active)`],
+                ['📋', 'Jobs Running', `${s.jobs.length}`],
+                ['📊', 'Utilization', `${(s.getUtilization() * 100).toFixed(1)}%`],
+                ['', '', ''],
+                ['💵', 'Gross Income', `+$${this.fmt(b.gross)}/s`],
+                ['🔧', 'Maintenance', `-$${this.fmt(b.maintenance)}/s`],
+                ['📐', 'Net Income', `${b.net >= 0 ? '+' : ''}$${this.fmt(b.net)}/s`],
+                ['', '', ''],
+                ['×', 'Income Mult', `×${b.multipliers.income.toFixed(2)}`],
+                ['×', 'Efficiency Mult', `×${b.multipliers.efficiency.toFixed(2)}`],
+                ['×', 'Prestige Mult', `×${b.multipliers.prestige.toFixed(2)}`],
+                ['', '', ''],
+                ['⏱', 'Play Time', `${Math.floor(s.player.tick_time / 60)}m ${s.player.tick_time % 60}s`],
+                ['⬆', 'Upgrades Owned', `${s.upgrades.length}`],
+            ];
+
+            rows.forEach(([icon, label, value], i) => {
+                const y = -ph / 2 + 42 + i * 18;
+                if (y > ph / 2 - 10) return;
+                if (!label) return; // spacer
+
+                c.add(this.add.text(-pw / 2 + 28, y, `${icon} ${label}`, {
+                    fontFamily: FONT, fontSize: '10px', color: '#94a3b8',
+                }).setOrigin(0, 0.5));
+                c.add(this.add.text(pw / 2 - 28, y, value, {
+                    fontFamily: FONT, fontSize: '10px', color: '#e2e8f0', fontStyle: 'bold',
+                }).setOrigin(1, 0.5));
+            });
+        });
+    }
+
+    // ═══════════════════════════ HUD UPDATE ═══════════════════════════
+    private updateHUD(): void {
+        const s = this.engine.state;
+        const b = this.economySystem.getIncomeBreakdown(s);
+        this.moneyText.setText(`$${this.fmt(s.player.money)}`);
+        this.incomeText.setText(`${b.net >= 0 ? '+' : ''}$${this.fmt(b.net)}/s`);
+        this.incomeText.setColor(b.net >= 0 ? '#22c55e' : '#ef4444');
+        this.earningsText.setText(`Earned: $${this.fmt(s.player.lifetime_earnings)}`);
+        this.tierText.setText(`TIER ${s.player.tier_level}`);
+        const max = this.engine.getMaxGPUSlots();
+        this.gpuCountText.setText(`GPUs: ${s.gpus.length}/${max} (${s.getActiveGPUs().length} on)`);
+        const u = s.getUtilization() * 100;
+        this.utilText.setText(`Util: ${u.toFixed(1)}%`);
+        this.utilText.setColor(u > 80 ? '#ef4444' : u > 50 ? '#fbbf24' : '#22c55e');
+        const pp = s.player.prestige_points;
+        this.prestigeText.setText(pp > 0 ? `★ ${pp}pts (+${((this.engine.getPrestigeMultiplier() - 1) * 100).toFixed(0)}%)` : '');
+        if (s.activeEvents.length > 0) {
+            const e = s.activeEvents[0];
+            this.eventBannerText.setText(`${e.event.title} (${e.remaining_ticks}s)`);
+        }
+    }
+
+    // ═══════════════════════════ NOTIFICATIONS ═══════════════════════════
+    private showNotification(text: string, color: string): void {
+        const { width } = this.scale;
+        const t = this.add.text(width / 2, HUD_HEIGHT + 12, text, {
+            fontFamily: FONT, fontSize: '12px', color,
+            backgroundColor: '#0a0a28', padding: { x: 14, y: 6 },
+        }).setOrigin(0.5, 0).setAlpha(0).setDepth(200);
+
+        this.tweens.add({
+            targets: t, alpha: 1, y: HUD_HEIGHT + 8, duration: 250, ease: 'Cubic.easeOut',
+            onComplete: () => {
+                this.tweens.add({ targets: t, alpha: 0, y: HUD_HEIGHT + 2, delay: 2000, duration: 500, onComplete: () => t.destroy() });
+            },
+        });
+    }
+
+    private showTierUp(d: { from: number; to: number }): void {
+        const names = ['', 'BUDGET', 'CONSUMER', 'PROSUMER', 'DATACENTER', 'EXOTIC'];
+        const { width, height } = this.scale;
+        const cy = HUD_HEIGHT + (height - HUD_HEIGHT - BAR_HEIGHT) / 2;
+
+        const c = this.add.container(width / 2, cy).setDepth(200);
+        c.add(this.add.rectangle(0, 0, 340, 100, 0x1e1b4b, 0.96).setStrokeStyle(2, 0xfbbf24));
+        c.add(this.add.text(0, -20, '🎉 TIER UP!', { fontFamily: FONT, fontSize: '20px', color: '#fbbf24', fontStyle: 'bold' }).setOrigin(0.5));
+        c.add(this.add.text(0, 10, `TIER ${d.to} — ${names[d.to]} unlocked!`, { fontFamily: FONT, fontSize: '13px', color: '#e2e8f0' }).setOrigin(0.5));
+        c.add(this.add.text(0, 30, 'New GPUs, jobs & upgrades available!', { fontFamily: FONT, fontSize: '10px', color: '#94a3b8' }).setOrigin(0.5));
+
+        c.setAlpha(0).setScale(0.5);
+        this.tweens.add({
+            targets: c, alpha: 1, scaleX: 1, scaleY: 1, duration: 400, ease: 'Back.easeOut',
+            onComplete: () => { this.tweens.add({ targets: c, alpha: 0, delay: 3000, duration: 600, onComplete: () => c.destroy() }); },
+        });
+    }
+
+    private showPrestigeAnim(points: number): void {
+        const { width, height } = this.scale;
+        const cy = HUD_HEIGHT + (height - HUD_HEIGHT - BAR_HEIGHT) / 2;
+
+        const c = this.add.container(width / 2, cy).setDepth(200);
+        c.add(this.add.rectangle(0, 0, 380, 130, 0x1e1b4b, 0.98).setStrokeStyle(2, 0xfbbf24));
+        c.add(this.add.text(0, -30, '🏆', { fontSize: '36px' }).setOrigin(0.5));
+        c.add(this.add.text(0, 10, 'PRESTIGE!', { fontFamily: FONT, fontSize: '22px', color: '#fbbf24', fontStyle: 'bold' }).setOrigin(0.5));
+        c.add(this.add.text(0, 35, `+${points} prestige points earned!`, { fontFamily: FONT, fontSize: '12px', color: '#94a3b8' }).setOrigin(0.5));
+
+        c.setAlpha(0).setScale(0.3);
+        this.tweens.add({
+            targets: c, alpha: 1, scaleX: 1, scaleY: 1, duration: 500, ease: 'Back.easeOut',
+            onComplete: () => { this.tweens.add({ targets: c, alpha: 0, delay: 3000, duration: 800, onComplete: () => c.destroy() }); },
+        });
+    }
+
+    private showEventBanner(event: IGameEvent): void {
+        this.eventBannerText.setText(`${event.title}`);
+        this.eventBanner.setAlpha(0);
+        this.tweens.add({ targets: this.eventBanner, alpha: 1, y: HUD_HEIGHT + 16, duration: 300, ease: 'Back.easeOut' });
+    }
+
+    private hideEventBanner(): void {
+        if (this.engine.state.activeEvents.length === 0) {
+            this.tweens.add({ targets: this.eventBanner, alpha: 0, y: HUD_HEIGHT - 20, duration: 200 });
+        }
     }
 
     private flashAutosave(): void {
         this.autosaveIndicator.setText('💾 Saved');
         this.autosaveIndicator.setAlpha(1);
-        this.tweens.add({ targets: this.autosaveIndicator, alpha: 0, duration: 1500, delay: 500 });
+        this.tweens.add({ targets: this.autosaveIndicator, alpha: 0, duration: 1200, delay: 400 });
     }
 
-    private showEventBanner(event: IGameEvent): void {
-        this.eventBannerText.setText(event.title);
-        this.tweens.add({ targets: this.eventBanner, y: 100, duration: 400, ease: 'Back.easeOut' });
-    }
-
-    private hideEventBanner(): void {
-        if (this.engine.state.activeEvents.length === 0) {
-            this.tweens.add({ targets: this.eventBanner, y: -50, duration: 300, ease: 'Cubic.easeIn' });
-        }
-    }
-
-    private showOfflineEarnings(earnings: number): void {
-        if (earnings <= 0) return;
-        const { width, height } = this.scale;
-        const text = this.add
-            .text(width / 2, height / 2, `💰 Offline Earnings: $${this.formatMoney(earnings)}`, {
-                fontFamily: 'Courier New, monospace', fontSize: '20px', color: '#fbbf24',
-                backgroundColor: '#0d0d2b', padding: { x: 20, y: 10 },
-            })
-            .setOrigin(0.5)
-            .setAlpha(0);
-
-        this.tweens.add({
-            targets: text, alpha: 1, y: height / 2 - 20, duration: 500, ease: 'Cubic.easeOut',
-            onComplete: () => {
-                this.tweens.add({
-                    targets: text, alpha: 0, delay: 2500, duration: 800, onComplete: () => text.destroy(),
-                });
-            },
-        });
+    private fmt(v: number): string {
+        if (v >= 1e12) return (v / 1e12).toFixed(2) + 'T';
+        if (v >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+        if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+        if (v >= 1e4) return (v / 1e3).toFixed(2) + 'K';
+        return v.toFixed(2);
     }
 }

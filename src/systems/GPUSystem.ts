@@ -125,6 +125,7 @@ export class GPUSystem {
             is_active: 1,
             current_heat: 0,
             current_load: 0,
+            overclock_multiplier: 1.0, // Default 1.0
         });
 
         return gpu;
@@ -146,6 +147,7 @@ export class GPUSystem {
         state.player.money -= repairCost;
         gpu.is_active = 1;
         gpu.current_heat = 0;
+        gpu.overclock_multiplier = 1.0; // Reset overclock on crash
         return true;
     }
 }
